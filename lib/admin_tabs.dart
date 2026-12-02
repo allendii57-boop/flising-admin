@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,6 +32,7 @@ class _AdminHomeState extends State<AdminHome> {
   Map<String, dynamic> _drivers = {};
   Map<String, dynamic> _rides = {};
   Map<String, dynamic> _passengers = {};
+  Map<String, dynamic> _settlements = {};
 
   @override
   void initState() {
@@ -52,12 +54,14 @@ class _AdminHomeState extends State<AdminHome> {
         http.get(Uri.parse('$kDbUrl/drivers.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/rides.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/users/passengers.json?auth=$_tok')),
+        http.get(Uri.parse('$kDbUrl/settlements.json?auth=$_tok')),
       ]);
       if (!mounted) return;
       setState(() {
         _drivers = (jsonDecode(res[0].body) as Map?)?.cast<String, dynamic>() ?? {};
         _rides = (jsonDecode(res[1].body) as Map?)?.cast<String, dynamic>() ?? {};
         _passengers = (jsonDecode(res[2].body) as Map?)?.cast<String, dynamic>() ?? {};
+        _settlements = (jsonDecode(res[3].body) as Map?)?.cast<String, dynamic>() ?? {};
       });
     } catch (_) {}
   }
@@ -1021,6 +1025,284 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
+  String _buildReceiptText(Map<String, dynamic> rec) {
+    final ts = rec['timestamp'];
+    final dt = ts is int
+        ? DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.fromMillisecondsSinceEpoch(ts))
+        : _fmt(ts);
+    final gross = (rec['grossFares'] as num?)?.toDouble() ?? 0.0;
+    final drvShare = (rec['driverShare'] as num?)?.toDouble() ?? (gross * 0.9);
+    final comm = (rec['commissionDue'] as num?)?.toDouble() ?? (gross * 0.1);
+    final note = (rec['note'] ?? '').toString().trim();
+    final lines = <String>[
+      '================================',
+      '      FLISING TECHNOLOGIES      ',
+      '   COMMISSION SETTLEMENT RECEIPT',
+      '  Vanimo, West Sepik, PNG       ',
+      '================================',
+      'Receipt No : ${rec['receiptNo'] ?? ''}',
+      'Date       : $dt',
+      'Driver     : ${rec['driverName'] ?? ''}',
+      if ((rec['driverPhone'] ?? '').toString().isNotEmpty)
+        'Phone      : ${rec['driverPhone']}',
+      '--------------------------------',
+      'Trips      : ${rec['tripCount'] ?? 0} completed',
+      'Gross Fares: K ${gross.toStringAsFixed(2)}',
+      'Driver 90% : K ${drvShare.toStringAsFixed(2)}',
+      'Flising 10%: K ${comm.toStringAsFixed(2)}',
+      '--------------------------------',
+      'Paid Via   : ${rec['paymentMethod'] ?? 'Cash'}',
+      'Status     : PAID / SETTLED',
+      if (note.isNotEmpty) 'Note       : $note',
+      'Received By: ${rec['receivedBy'] ?? widget.adminEmail}',
+      '================================',
+      '   Thank you for driving with   ',
+      '          Flising Ride!         ',
+    ];
+    return lines.join('\n');
+  }
+
+  Future<void> _sendReceiptWhatsApp(Map<String, dynamic> rec) async {
+    final text = Uri.encodeComponent(_buildReceiptText(rec));
+    var phone = (rec['driverPhone'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+    if (phone.length == 8 && (phone.startsWith('7') || phone.startsWith('8'))) {
+      phone = '675$phone';
+    }
+    final url = phone.isNotEmpty
+        ? Uri.parse('https://wa.me/$phone?text=$text')
+        : Uri.parse('https://wa.me/?text=$text');
+    await launchUrl(url, mode: LaunchMode.externalApplication);
+  }
+
+  void _showReceiptDialog(Map<String, dynamic> rec) {
+    final receiptText = _buildReceiptText(rec);
+    final ts = rec['timestamp'];
+    final dt = ts is int
+        ? DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.fromMillisecondsSinceEpoch(ts))
+        : _fmt(ts);
+    final gross = (rec['grossFares'] as num?)?.toDouble() ?? 0.0;
+    final drvShare = (rec['driverShare'] as num?)?.toDouble() ?? (gross * 0.9);
+    final comm = (rec['commissionDue'] as num?)?.toDouble() ?? (gross * 0.1);
+    final note = (rec['note'] ?? '').toString().trim();
+
+    Widget row(String k, String v, {Color? col, bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(k, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Flexible(
+            child: Text(
+              v,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: col ?? Colors.white,
+                fontSize: bold ? 14 : 12,
+                fontWeight: bold ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: kOrange, width: 1),
+        ),
+        title: Column(
+          children: [
+            const Text('FLISING TECHNOLOGIES', style: TextStyle(color: kOrange, fontSize: 15, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 2),
+            const Text('Commission Settlement Receipt', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(height: 4),
+            Text(rec['receiptNo']?.toString() ?? '', style: const TextStyle(color: kGreen, fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: kSurface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                row('Date', dt),
+                row('Driver', rec['driverName']?.toString() ?? '—'),
+                if ((rec['driverPhone'] ?? '').toString().isNotEmpty)
+                  row('Phone', rec['driverPhone'].toString()),
+                const Divider(color: Colors.white12, height: 16),
+                row('Completed Trips', '${rec['tripCount'] ?? 0}'),
+                row('Gross Fares', 'K ${gross.toStringAsFixed(2)}'),
+                row('Driver Kept (90%)', 'K ${drvShare.toStringAsFixed(2)}'),
+                const Divider(color: Colors.white12, height: 16),
+                row('Flising 10% Paid', 'K ${comm.toStringAsFixed(2)}', col: kGreen, bold: true),
+                row('Method', rec['paymentMethod']?.toString() ?? 'Cash'),
+                if (note.isNotEmpty) row('Note', note),
+                row('Received By', rec['receivedBy']?.toString() ?? widget.adminEmail),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.copy, size: 16, color: Colors.white70),
+            label: const Text('COPY', style: TextStyle(color: Colors.white)),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: receiptText));
+              _snack('Receipt copied to clipboard!');
+            },
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: kGreen),
+            icon: const Icon(Icons.chat, size: 16, color: Colors.white),
+            label: const Text('WHATSAPP', style: TextStyle(color: Colors.white)),
+            onPressed: () => _sendReceiptWhatsApp(rec),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('CLOSE', style: TextStyle(color: kOrange)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmSettlement({
+    required String driverId,
+    required String driverName,
+    required String driverPhone,
+    required double gross,
+    required List<String> ids,
+  }) {
+    String method = 'Cash';
+    final noteCtrl = TextEditingController();
+    bool saving = false;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: kSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Colors.white12),
+          ),
+          title: const Text('Confirm Cash Settlement', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Driver: $driverName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 4),
+                Text('Unsettled Trips: ${ids.length}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                Text('Gross Fares: K ${gross.toStringAsFixed(2)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: kSurface2,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: kGreen.withOpacity(0.5)),
+                  ),
+                  child: Text(
+                    '10% Commission to Collect: K ${(gross * 0.1).toStringAsFixed(2)}',
+                    style: const TextStyle(color: kGreen, fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text('Payment Method', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: ['Cash', 'BSP Transfer'].map((m) {
+                    final sel = method == m;
+                    return ChoiceChip(
+                      label: Text(m),
+                      selected: sel,
+                      selectedColor: kOrange,
+                      labelStyle: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 12),
+                      onSelected: (_) => setDlg(() => method = m),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    labelText: 'Note (optional, e.g. Week 48 cash)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('CANCEL', style: TextStyle(color: Colors.white70)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: kGreen),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDlg(() => saving = true);
+                      final now = DateTime.now();
+                      final suffix = (now.millisecondsSinceEpoch % 10000).toString().padLeft(4, '0');
+                      final receiptNo = 'FLS-${DateFormat('yyyyMMdd').format(now)}-$suffix';
+                      final rec = <String, dynamic>{
+                        'receiptNo': receiptNo,
+                        'driverId': driverId,
+                        'driverName': driverName,
+                        'driverPhone': driverPhone,
+                        'tripCount': ids.length,
+                        'rideIds': ids,
+                        'grossFares': double.parse(gross.toStringAsFixed(2)),
+                        'driverShare': double.parse((gross * 0.9).toStringAsFixed(2)),
+                        'commissionDue': double.parse((gross * 0.1).toStringAsFixed(2)),
+                        'paymentMethod': method,
+                        'note': noteCtrl.text.trim(),
+                        'receivedBy': widget.adminEmail,
+                        'timestamp': now.millisecondsSinceEpoch,
+                      };
+                      await http.patch(
+                        Uri.parse('$kDbUrl/settlements/$receiptNo.json?auth=$_tok'),
+                        body: jsonEncode(rec),
+                      );
+                      await Future.wait(ids.map((id) => http.patch(
+                        Uri.parse('$kDbUrl/rides/$id.json?auth=$_tok'),
+                        body: jsonEncode({
+                          'payoutStatus': 'PAID',
+                          'settlementId': receiptNo,
+                          'settledAt': now.millisecondsSinceEpoch,
+                        }),
+                      )));
+                      await _sync();
+                      if (!mounted) return;
+                      Navigator.pop(ctx);
+                      _snack('Settled K ${(gross * 0.1).toStringAsFixed(2)} for $driverName!');
+                      _showReceiptDialog(rec);
+                    },
+              child: Text(saving ? 'SAVING...' : 'CONFIRM & RECEIPT', style: const TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _revTab() {
     final rList = _rides.values.whereType().toList();
     final p = _calcPeriods(rList);
@@ -1037,6 +1319,13 @@ class _AdminHomeState extends State<AdminHome> {
         if (r['payoutStatus'] == 'PENDING_SETTLEMENT') submittedMap[dId] = true;
       }
     }
+
+    final history = _settlements.values
+        .whereType()
+        .map((m) => m.cast<String, dynamic>())
+        .toList()
+      ..sort((a, b) => ((b['timestamp'] as num?) ?? 0).compareTo((a['timestamp'] as num?) ?? 0));
+
     return ListView(padding: const EdgeInsets.all(16), children: [
       const Text('PLATFORM EARNINGS BREAKDOWN', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
       const SizedBox(height: 10),
@@ -1046,27 +1335,86 @@ class _AdminHomeState extends State<AdminHome> {
       _periodCard('MONTHLY (LAST 30 DAYS)', p['m1']!),
       _periodCard('ALL-TIME TOTAL', p['total']!),
       const SizedBox(height: 16),
-      const Text('UNSETTLED DRIVER WALLETS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+      const Text('UNSETTLED DRIVER COMMISSIONS (10% CASH DUE)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
       const SizedBox(height: 8),
+      if (unsettled.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text('All driver commissions are settled.', style: TextStyle(color: Colors.white54, fontSize: 13)),
+        ),
       ...unsettled.entries.map((e) {
-        final dName = (_drivers[e.key] is Map && _drivers[e.key]['profile'] is Map) ? (_drivers[e.key]['profile']['fullName'] ?? e.key) : e.key;
+        final prof = (_drivers[e.key] is Map && _drivers[e.key]['profile'] is Map)
+            ? (_drivers[e.key]['profile'] as Map)
+            : {};
+        final dName = (prof['fullName'] ?? e.key).toString();
+        final dPhone = (prof['phone'] ?? prof['phoneNumber'] ?? '').toString().trim();
         final isPending = submittedMap[e.key] == true;
+        final comm = e.value * 0.1;
+        final overCap = comm >= 50.0;
+        final ids = rideIds[e.key] ?? [];
         return Card(
           color: kSurface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isPending ? kOrange : Colors.white10)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: overCap ? Colors.redAccent : (isPending ? kOrange : Colors.white10)),
+          ),
           child: ListTile(
-            title: Text('$dName • Gross: K ${e.value.toStringAsFixed(2)}${isPending ? " (PENDING)" : ""}', style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('Driver 90%: K ${(e.value * 0.9).toStringAsFixed(2)} | Flising Share 10%: K ${(e.value * 0.1).toStringAsFixed(2)}'),
+            title: Text(
+              '$dName • ${ids.length} trips${isPending ? " (PENDING)" : ""}${overCap ? " ⚠️ OVER K50" : ""}',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            subtitle: Text(
+              'Gross: K ${e.value.toStringAsFixed(2)} | Driver 90%: K ${(e.value * 0.9).toStringAsFixed(2)}\nFlising 10% Due: K ${comm.toStringAsFixed(2)}',
+              style: const TextStyle(fontSize: 12),
+            ),
+            isThreeLine: true,
             trailing: ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: isPending ? kGreen : kOrange),
-              onPressed: () async {
-                for (final id in rideIds[e.key]!) {
-                  await _patch('rides/$id', {'payoutStatus': 'PAID'});
-                }
-                _snack('Settled payouts for $dName!');
-              },
+              style: ElevatedButton.styleFrom(backgroundColor: overCap ? Colors.redAccent : (isPending ? kGreen : kOrange)),
+              onPressed: () => _confirmSettlement(
+                driverId: e.key,
+                driverName: dName,
+                driverPhone: dPhone,
+                gross: e.value,
+                ids: ids,
+              ),
               child: const Text('SETTLE', style: TextStyle(color: Colors.white)),
             ),
+          ),
+        );
+      }),
+      const SizedBox(height: 18),
+      Text('SETTLEMENT RECEIPTS (${history.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+      const SizedBox(height: 8),
+      if (history.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('No settlements recorded yet.', style: TextStyle(color: Colors.white54, fontSize: 13)),
+        ),
+      ...history.map((rec) {
+        final ts = rec['timestamp'];
+        final dt = ts is int
+            ? DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.fromMillisecondsSinceEpoch(ts))
+            : _fmt(ts);
+        final comm = (rec['commissionDue'] as num?)?.toDouble() ?? 0.0;
+        return Card(
+          color: kSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: Colors.white10),
+          ),
+          child: ListTile(
+            leading: const Icon(Icons.receipt_long, color: kGreen),
+            title: Text(
+              '${rec['driverName'] ?? 'Driver'} • K ${comm.toStringAsFixed(2)}',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            subtitle: Text(
+              '${rec['receiptNo'] ?? ''} • ${rec['tripCount'] ?? 0} trips • ${rec['paymentMethod'] ?? 'Cash'}\n$dt',
+              style: const TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+            isThreeLine: true,
+            trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+            onTap: () => _showReceiptDialog(rec),
           ),
         );
       }),
