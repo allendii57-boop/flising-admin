@@ -200,6 +200,8 @@
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
   .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; animation: pulse 2s infinite; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+<script>emailjs.init({ publicKey: "tOGsH_WSEa8_Bwyav" });</script>
 </head>
 <body>
 
@@ -644,7 +646,26 @@
 
   window.approveDriver = async (uid, vehicleType = 'car') => {
     await update(ref(db, `drivers/${uid}/profile`), { isVerified: true, pendingApproval: false, vehicleType: vehicleType });
-    showNotif('✓ Driver approved successfully');
+    const d = allDrivers[uid] || {};
+    const p = d.profile || {};
+    const driverEmail = (d.email || p.email || '').trim();
+    const driverName = (p.fullName || d.name || 'Driver').trim();
+    const vehicleLabel = vehicleType === 'motorcycle' ? 'Motorcycle' : 'Car';
+    if (driverEmail && window.emailjs) {
+      try {
+        await window.emailjs.send('service_jb6hh4q', 'template_bknsq48', {
+          email: driverEmail,
+          driver_name: driverName,
+          vehicle_type: vehicleLabel
+        });
+        showNotif('✓ Driver approved & welcome email sent');
+      } catch (err) {
+        console.error('EmailJS error:', err);
+        showNotif('✓ Driver approved (email failed)', true);
+      }
+    } else {
+      showNotif('✓ Driver approved successfully');
+    }
   };
 
   window.rejectDriver = async (uid) => {

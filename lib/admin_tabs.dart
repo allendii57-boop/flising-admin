@@ -506,6 +506,39 @@ class _AdminHomeState extends State<AdminHome> {
     );
   }
 
+  Future<bool> _sendDriverWelcomeEmail({
+    required String driverEmail,
+    required String driverName,
+    required String vehicleType,
+  }) async {
+    if (driverEmail.trim().isEmpty) return false;
+    try {
+      final res = await http.post(
+        Uri.parse('https://api.emailjs.com/api/v1.0/email/send'),
+        headers: {
+          'Content-Type': 'application/json',
+          'origin': 'https://flisingtechnologies.com',
+        },
+        body: jsonEncode({
+          'service_id': 'service_jb6hh4q',
+          'template_id': 'template_bknsq48',
+          'user_id': 'tOGsH_WSEa8_Bwyav',
+          'template_params': {
+            'email': driverEmail.trim(),
+            'driver_name': driverName.trim().isEmpty ? 'Driver' : driverName.trim(),
+            'vehicle_type': vehicleType.trim().isEmpty ? 'Approved Vehicle' : vehicleType.trim(),
+          },
+        }),
+      );
+      if (res.statusCode == 200) return true;
+      debugPrint('EmailJS failed (${res.statusCode}): ${res.body}');
+      return false;
+    } catch (e) {
+      debugPrint('EmailJS error: $e');
+      return false;
+    }
+  }
+
   void _driverDetailDialog(String uid, Map<String, dynamic> d) {
     final p = (d['profile'] as Map?)?.cast<String, dynamic>() ?? {};
     final name = (p['fullName'] ?? d['name'] ?? 'Driver').toString();
@@ -621,6 +654,29 @@ class _AdminHomeState extends State<AdminHome> {
                   'plateNumber': plateC.text.trim(),
                   if (phoneC.text.trim().isNotEmpty) 'phoneNumber': phoneC.text.trim(),
                 });
+                final wasVerified = p['isVerified'] == true;
+                final driverEmail = (d['email'] ?? p['email'] ?? '').toString().trim();
+                final vehicleLabel = modelC.text.trim().isNotEmpty
+                    ? modelC.text.trim()
+                    : (vType == 'motorcycle' ? 'Motorcycle' : 'Car');
+                if (!wasVerified && driverEmail.isNotEmpty) {
+                  final sent = await _sendDriverWelcomeEmail(
+                    driverEmail: driverEmail,
+                    driverName: name,
+                    vehicleType: vehicleLabel,
+                  );
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          sent
+                              ? 'Driver verified & welcome email sent!'
+                              : 'Driver verified (welcome email failed).',
+                        ),
+                      ),
+                    );
+                  }
+                }
                 if (mounted) Navigator.pop(ctx);
               },
               child: const Text('SAVE & VERIFY', style: TextStyle(color: Colors.white)),
