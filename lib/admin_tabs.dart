@@ -34,6 +34,8 @@ class _AdminHomeState extends State<AdminHome> {
   Map<String, dynamic> _passengers = {};
   Map<String, dynamic> _settlements = {};
   Map<String, dynamic> _fareSettings = {};
+  Map<String, dynamic> _sosAlerts = {};
+  Map<String, dynamic> _sosSettings = {};
 
   @override
   void initState() {
@@ -57,6 +59,8 @@ class _AdminHomeState extends State<AdminHome> {
         http.get(Uri.parse('$kDbUrl/users/passengers.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/settlements.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/settings/fares.json?auth=$_tok')),
+        http.get(Uri.parse('$kDbUrl/sos_alerts.json?auth=$_tok')),
+        http.get(Uri.parse('$kDbUrl/settings/sos.json?auth=$_tok')),
       ]);
       if (!mounted) return;
       setState(() {
@@ -65,6 +69,8 @@ class _AdminHomeState extends State<AdminHome> {
         _passengers = (jsonDecode(res[2].body) as Map?)?.cast<String, dynamic>() ?? {};
         _settlements = (jsonDecode(res[3].body) as Map?)?.cast<String, dynamic>() ?? {};
         _fareSettings = (jsonDecode(res[4].body) as Map?)?.cast<String, dynamic>() ?? {};
+        _sosAlerts = (jsonDecode(res[5].body) as Map?)?.cast<String, dynamic>() ?? {};
+        _sosSettings = (jsonDecode(res[6].body) as Map?)?.cast<String, dynamic>() ?? {};
       });
     } catch (_) {}
   }
@@ -339,7 +345,7 @@ class _AdminHomeState extends State<AdminHome> {
           IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
       ),
-      body: pages[_tab],
+      body: Column(children: [_sosAlertBanner(), Expanded(child: pages[_tab])]),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _tab,
         onTap: (i) => setState(() => _tab = i),
@@ -373,6 +379,8 @@ class _AdminHomeState extends State<AdminHome> {
     final bikeFlagCtrl = TextEditingController(text: readVal('bikeFlagfall', 3.0).toStringAsFixed(2));
     final bikeKmCtrl = TextEditingController(text: readVal('bikePerKm', 6.00).toStringAsFixed(2));
     final sendKmCtrl = TextEditingController(text: readVal('sendPerKm', 6.00).toStringAsFixed(2));
+    final policeCtrl = TextEditingController(text: (_sosSettings['policeNumber'] ?? '112').toString());
+    final supportCtrl = TextEditingController(text: (_sosSettings['supportNumber'] ?? '').toString());
     bool saving = false;
 
     Widget rateField(String label, TextEditingController ctrl, VoidCallback onChanged) {
@@ -443,6 +451,41 @@ class _AdminHomeState extends State<AdminHome> {
                   rateField('Motorcycle Flagfall (Base Fee)', bikeFlagCtrl, () => setDlgState(() {})),
                   rateField('Motorcycle Rate per km', bikeKmCtrl, () => setDlgState(() {})),
                   rateField('Send Delivery Rate per km', sendKmCtrl, () => setDlgState(() {})),
+                  const Divider(color: Colors.white12, height: 22),
+                  const Text('SOS Emergency Numbers', style: TextStyle(color: kRed, fontSize: 13, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextField(
+                      controller: policeCtrl,
+                      keyboardType: TextInputType.phone,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: 'Emergency / Police Number',
+                        labelStyle: const TextStyle(color: Colors.white70, fontSize: 13),
+                        filled: true,
+                        fillColor: kSurface2,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: TextField(
+                      controller: supportCtrl,
+                      keyboardType: TextInputType.phone,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: 'Flising Support Hotline (optional)',
+                        hintText: 'e.g. +675 7XXX XXXX',
+                        hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
+                        labelStyle: const TextStyle(color: Colors.white70, fontSize: 13),
+                        filled: true,
+                        fillColor: kSurface2,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 4),
                   Container(
                     width: double.infinity,
@@ -489,6 +532,11 @@ class _AdminHomeState extends State<AdminHome> {
                             'sendPerKm': sendKm,
                             'updatedAt': DateTime.now().millisecondsSinceEpoch,
                           });
+                          await _patch('settings/sos', {
+                            'policeNumber': policeCtrl.text.trim().isEmpty ? '112' : policeCtrl.text.trim(),
+                            'supportNumber': supportCtrl.text.trim(),
+                            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+                          });
                           if (ctx.mounted) Navigator.pop(ctx);
                           _snack('Fare rates updated live for all riders!');
                         } catch (e) {
@@ -503,6 +551,111 @@ class _AdminHomeState extends State<AdminHome> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _sosAlertBanner() {
+    final active = _sosAlerts.entries
+        .where((e) => e.value is Map && (e.value as Map)['status'] == 'ACTIVE')
+        .toList();
+    if (active.isEmpty) return const SizedBox.shrink();
+
+    active.sort((a, b) {
+      final ta = ((a.value as Map)['timestamp'] as num?)?.toInt() ?? 0;
+      final tb = ((b.value as Map)['timestamp'] as num?)?.toInt() ?? 0;
+      return tb.compareTo(ta);
+    });
+
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFB71C1C),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: active.map((entry) {
+          final id = entry.key;
+          final m = entry.value as Map;
+          final role = (m['role'] ?? 'user').toString().toUpperCase();
+          final name = (m['userName'] ?? 'Unknown').toString();
+          final phone = (m['userPhone'] ?? '').toString().trim();
+          final other = (m['otherPartyName'] ?? '').toString().trim();
+          final lat = (m['lat'] as num?)?.toDouble();
+          final lng = (m['lng'] as num?)?.toDouble();
+          final timeStr = _fmt(m['timestamp']);
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.black38,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white38),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, color: Colors.amberAccent, size: 20),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'SOS ALERT ($role):$name',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                    Text(timeStr, style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                  ],
+                ),
+                if (other.isNotEmpty || phone.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${phone.isNotEmpty ? "Phone: $phone  •  " : ""}${other.isNotEmpty ? "With: $other" : ""}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (phone.isNotEmpty)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: kGreen, foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                        icon: const Icon(Icons.phone, size: 15),
+                        label: const Text('Call', style: TextStyle(fontSize: 12)),
+                        onPressed: () => launchUrl(Uri.parse('tel:$phone')),
+                      ),
+                    if (lat != null && lng != null)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: kOrange, foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                        icon: const Icon(Icons.location_on, size: 15),
+                        label: const Text('Open Map', style: TextStyle(fontSize: 12)),
+                        onPressed: () => launchUrl(
+                          Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70), visualDensity: VisualDensity.compact),
+                      icon: const Icon(Icons.check_circle_outline, size: 15),
+                      label: const Text('Mark Resolved', style: TextStyle(fontSize: 12)),
+                      onPressed: () async {
+                        await _patch('sos_alerts/$id', {
+                          'status': 'RESOLVED',
+                          'resolvedAt': DateTime.now().millisecondsSinceEpoch,
+                        });
+                        _snack('SOS alert marked resolved.');
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }).toList(),
       ),
     );
   }
