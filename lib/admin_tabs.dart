@@ -33,6 +33,7 @@ class _AdminHomeState extends State<AdminHome> {
   Map<String, dynamic> _rides = {};
   Map<String, dynamic> _passengers = {};
   Map<String, dynamic> _settlements = {};
+  Map<String, dynamic> _fareSettings = {};
 
   @override
   void initState() {
@@ -55,6 +56,7 @@ class _AdminHomeState extends State<AdminHome> {
         http.get(Uri.parse('$kDbUrl/rides.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/users/passengers.json?auth=$_tok')),
         http.get(Uri.parse('$kDbUrl/settlements.json?auth=$_tok')),
+        http.get(Uri.parse('$kDbUrl/settings/fares.json?auth=$_tok')),
       ]);
       if (!mounted) return;
       setState(() {
@@ -62,6 +64,7 @@ class _AdminHomeState extends State<AdminHome> {
         _rides = (jsonDecode(res[1].body) as Map?)?.cast<String, dynamic>() ?? {};
         _passengers = (jsonDecode(res[2].body) as Map?)?.cast<String, dynamic>() ?? {};
         _settlements = (jsonDecode(res[3].body) as Map?)?.cast<String, dynamic>() ?? {};
+        _fareSettings = (jsonDecode(res[4].body) as Map?)?.cast<String, dynamic>() ?? {};
       });
     } catch (_) {}
   }
@@ -331,6 +334,7 @@ class _AdminHomeState extends State<AdminHome> {
           ],
         ),
         actions: [
+          IconButton(icon: const Icon(Icons.tune, color: kOrange), tooltip: 'Fare Settings', onPressed: _openFareSettingsDialog),
           IconButton(icon: const Icon(Icons.refresh, color: kOrange), onPressed: _sync),
           IconButton(icon: const Icon(Icons.logout), onPressed: widget.onLogout),
         ],
@@ -353,6 +357,152 @@ class _AdminHomeState extends State<AdminHome> {
           BottomNavigationBarItem(icon: Icon(Icons.people_outline), label: 'Users'),
           BottomNavigationBarItem(icon: Icon(Icons.payments_outlined), label: 'Revenue'),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openFareSettingsDialog() async {
+    double readVal(String key, double def) {
+      final v = _fareSettings[key];
+      if (v is num) return v.toDouble();
+      return double.tryParse(v?.toString() ?? '') ?? def;
+    }
+
+    final carFlagCtrl = TextEditingController(text: readVal('carFlagfall', 5.0).toStringAsFixed(2));
+    final carKmCtrl = TextEditingController(text: readVal('carPerKm', 6.70).toStringAsFixed(2));
+    final bikeFlagCtrl = TextEditingController(text: readVal('bikeFlagfall', 3.0).toStringAsFixed(2));
+    final bikeKmCtrl = TextEditingController(text: readVal('bikePerKm', 6.00).toStringAsFixed(2));
+    final sendKmCtrl = TextEditingController(text: readVal('sendPerKm', 6.00).toStringAsFixed(2));
+    bool saving = false;
+
+    Widget rateField(String label, TextEditingController ctrl, VoidCallback onChanged) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) => onChanged(),
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: InputDecoration(
+            labelText: label,
+            prefixText: 'K ',
+            prefixStyle: const TextStyle(color: kOrange, fontWeight: FontWeight.bold),
+            labelStyle: const TextStyle(color: Colors.white70, fontSize: 13),
+            filled: true,
+            fillColor: kSurface2,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Colors.white12),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: kOrange),
+            ),
+          ),
+        ),
+      );
+    }
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final cf = double.tryParse(carFlagCtrl.text.trim()) ?? 5.0;
+          final ck = double.tryParse(carKmCtrl.text.trim()) ?? 6.7;
+          final bf = double.tryParse(bikeFlagCtrl.text.trim()) ?? 3.0;
+          final bk = double.tryParse(bikeKmCtrl.text.trim()) ?? 6.0;
+          final sampleCar = (cf + 2 * ck).floorToDouble();
+          final sampleBike = (bf + 2 * bk).floorToDouble();
+
+          return AlertDialog(
+            backgroundColor: kSurface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: kOrange.withOpacity(0.4)),
+            ),
+            title: const Row(
+              children: [
+                Icon(Icons.tune, color: kOrange, size: 20),
+                SizedBox(width: 8),
+                Text('ICCC Fare Settings', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Updates apply live to all Flising Ride passenger phones.',
+                    style: TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  rateField('Car Flagfall (Base Fee)', carFlagCtrl, () => setDlgState(() {})),
+                  rateField('Car Rate per km', carKmCtrl, () => setDlgState(() {})),
+                  rateField('Motorcycle Flagfall (Base Fee)', bikeFlagCtrl, () => setDlgState(() {})),
+                  rateField('Motorcycle Rate per km', bikeKmCtrl, () => setDlgState(() {})),
+                  rateField('Send Delivery Rate per km', sendKmCtrl, () => setDlgState(() {})),
+                  const SizedBox(height: 4),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: kOrange.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: kOrange.withOpacity(0.35)),
+                    ),
+                    child: Text(
+                      '2 km Estimate Preview:\nCar: K ${sampleCar.toStringAsFixed(2)}  •  Motorcycle: K ${sampleBike.toStringAsFixed(2)}',
+                      style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: kOrange, foregroundColor: Colors.white),
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final carFlag = double.tryParse(carFlagCtrl.text.trim());
+                        final carKm = double.tryParse(carKmCtrl.text.trim());
+                        final bikeFlag = double.tryParse(bikeFlagCtrl.text.trim());
+                        final bikeKm = double.tryParse(bikeKmCtrl.text.trim());
+                        final sendKm = double.tryParse(sendKmCtrl.text.trim());
+                        if ([carFlag, carKm, bikeFlag, bikeKm, sendKm].any((v) => v == null || v < 0)) {
+                          _snack('Enter valid positive numbers for all fare fields.', isError: true);
+                          return;
+                        }
+                        setDlgState(() => saving = true);
+                        try {
+                          await _patch('settings/fares', {
+                            'carFlagfall': carFlag,
+                            'carPerKm': carKm,
+                            'bikeFlagfall': bikeFlag,
+                            'bikePerKm': bikeKm,
+                            'sendPerKm': sendKm,
+                            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+                          });
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _snack('Fare rates updated live for all riders!');
+                        } catch (e) {
+                          setDlgState(() => saving = false);
+                          _snack('Failed to save fares: $e', isError: true);
+                        }
+                      },
+                child: saving
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Text('Save Fares', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
