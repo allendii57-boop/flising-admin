@@ -28,6 +28,8 @@ class AdminHome extends StatefulWidget {
 class _AdminHomeState extends State<AdminHome> {
   int _tab = 0;
   late String _tok;
+  late String _refreshTok;
+  bool _refreshing = false;
   Timer? _timer;
   Map<String, dynamic> _drivers = {};
   Map<String, dynamic> _rides = {};
@@ -41,6 +43,7 @@ class _AdminHomeState extends State<AdminHome> {
   void initState() {
     super.initState();
     _tok = widget.token;
+    _refreshTok = widget.refreshToken;
     _sync();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _sync());
   }
@@ -51,7 +54,39 @@ class _AdminHomeState extends State<AdminHome> {
     super.dispose();
   }
 
-  Future<void> _sync() async {
+  Future<bool> _refreshAuthToken() async {
+    if (_refreshing || _refreshTok.isEmpty) return false;
+    _refreshing = true;
+    try {
+      final r = await http.post(
+        Uri.parse('https://securetoken.googleapis.com/v1/token?key=$kApiKey'),
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'grant_type=refresh_token&refresh_token=$_refreshTok',
+      );
+      if (r.statusCode == 200) {
+        final d = jsonDecode(r.body);
+        if (d is Map && d['id_token'] is String) {
+          _tok = d['id_token'] as String;
+          if (d['refresh_token'] is String) _refreshTok = d['refresh_token'] as String;
+          return true;
+        }
+      }
+    } catch (_) {} finally {
+      _refreshing = false;
+    }
+    return false;
+  }
+
+  Map<String, dynamic> _parseNodeMap(http.Response r, Map<String, dynamic> fallback, {bool mapEntriesOnly = true}) {
+    if (r.statusCode != 200) return fallback;
+    final decoded = jsonDecode(r.body);
+    if (decoded is! Map) return {};
+    final raw = decoded.cast<String, dynamic>();
+    if (!mapEntriesOnly) return raw;
+    return Map<String, dynamic>.fromEntries(raw.entries.where((e) => e.value is Map));
+  }
+
+  Future<void> _sync({bool retried = false}) async {
     try {
       final res = await Future.wait([
         http.get(Uri.parse('$kDbUrl/drivers.json?auth=$_tok')),
@@ -63,25 +98,37 @@ class _AdminHomeState extends State<AdminHome> {
         http.get(Uri.parse('$kDbUrl/settings/sos.json?auth=$_tok')),
       ]);
       if (!mounted) return;
+      if (!retried && res.any((r) => r.statusCode == 401)) {
+        if (await _refreshAuthToken()) {
+          await _sync(retried: true);
+        }
+        return;
+      }
       setState(() {
-        _drivers = (jsonDecode(res[0].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _rides = (jsonDecode(res[1].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _passengers = (jsonDecode(res[2].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _settlements = (jsonDecode(res[3].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _fareSettings = (jsonDecode(res[4].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _sosAlerts = (jsonDecode(res[5].body) as Map?)?.cast<String, dynamic>() ?? {};
-        _sosSettings = (jsonDecode(res[6].body) as Map?)?.cast<String, dynamic>() ?? {};
+        _drivers = _parseNodeMap(res[0], _drivers);
+        _rides = _parseNodeMap(res[1], _rides);
+        _passengers = _parseNodeMap(res[2], _passengers);
+        _settlements = _parseNodeMap(res[3], _settlements);
+        _fareSettings = _parseNodeMap(res[4], _fareSettings, mapEntriesOnly: false);
+        _sosAlerts = _parseNodeMap(res[5], _sosAlerts);
+        _sosSettings = _parseNodeMap(res[6], _sosSettings, mapEntriesOnly: false);
       });
     } catch (_) {}
   }
 
   Future<void> _patch(String path, Map<String, dynamic> body) async {
-    await http.patch(Uri.parse('$kDbUrl/$path.json?auth=$_tok'), body: jsonEncode(body));
+    var r = await http.patch(Uri.parse('$kDbUrl/$path.json?auth=$_tok'), body: jsonEncode(body));
+    if (r.statusCode == 401 && await _refreshAuthToken()) {
+      await http.patch(Uri.parse('$kDbUrl/$path.json?auth=$_tok'), body: jsonEncode(body));
+    }
     await _sync();
   }
 
   Future<void> _deleteNode(String path) async {
-    await http.delete(Uri.parse('$kDbUrl/$path.json?auth=$_tok'));
+    var r = await http.delete(Uri.parse('$kDbUrl/$path.json?auth=$_tok'));
+    if (r.statusCode == 401 && await _refreshAuthToken()) {
+      await http.delete(Uri.parse('$kDbUrl/$path.json?auth=$_tok'));
+    }
     await _sync();
   }
 
