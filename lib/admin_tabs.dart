@@ -601,7 +601,7 @@ class _AdminHomeState extends State<AdminHome> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'SOS ALERT ($role):$name',
+                        'SOS ALERT ($role): $name',
                         style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ),
@@ -612,7 +612,7 @@ class _AdminHomeState extends State<AdminHome> {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      '${phone.isNotEmpty ? "Phone: $phone  •  " : ""}${other.isNotEmpty ? "With: $other" : ""}',
+                      [if (phone.isNotEmpty) 'Phone: $phone', if (other.isNotEmpty) 'With: $other'].join('  \u2022  '),
                       style: const TextStyle(color: Colors.white70, fontSize: 11),
                     ),
                   ),
@@ -626,7 +626,7 @@ class _AdminHomeState extends State<AdminHome> {
                         style: ElevatedButton.styleFrom(backgroundColor: kGreen, foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
                         icon: const Icon(Icons.phone, size: 15),
                         label: const Text('Call', style: TextStyle(fontSize: 12)),
-                        onPressed: () => launchUrl(Uri.parse('tel:$phone')),
+                        onPressed: () => launchUrl(Uri(scheme: 'tel', path: phone.replaceAll(' ', ''))),
                       ),
                     if (lat != null && lng != null)
                       ElevatedButton.icon(
