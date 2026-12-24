@@ -1,7 +1,7 @@
 name: flising_admin
 description: Flising Admin Portal for Android and Windows Desktop.
 publish_to: 'none'
-version: 1.0.37+20
+version: 1.0.38+21
 environment:
   sdk: '>=3.2.0 <4.0.0'
 
