@@ -1143,6 +1143,72 @@ class _AdminHomeState extends State<AdminHome> {
 
   Widget _mapTab() {
     final List<Marker> markers = [];
+
+    final Map<String, Map<String, dynamic>> activeDriverSos = {};
+    final Set<String> activePassengerSosIds = {};
+    final List> activeSosList = [];
+    _sosAlerts.forEach((sKey, sVal) {
+      if (sVal is! Map) return;
+      if ((sVal['status'] ?? 'ACTIVE').toString().toUpperCase() != 'ACTIVE') return;
+      final m = sVal.cast<String, dynamic>();
+      activeSosList.add(m);
+      final role = (m['role'] ?? '').toString().toLowerCase();
+      final uid = (m['userId'] ?? '').toString().trim();
+      if (role == 'driver' && uid.isNotEmpty) activeDriverSos[uid] = m;
+      if (role == 'passenger' && uid.isNotEmpty) activePassengerSosIds.add(uid);
+    });
+
+    Widget sosAvatarMarker({
+      required String photoUrl,
+      required String badgeLabel,
+      required IconData fallbackIcon,
+      VoidCallback? onTap,
+    }) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: kRed,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white, width: 1.5),
+                boxShadow: [BoxShadow(color: kRed.withOpacity(0.7), blurRadius: 8)],
+              ),
+              child: Text(
+                badgeLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: kRed, width: 3.5),
+                color: kSurface,
+                boxShadow: [BoxShadow(color: kRed.withOpacity(0.75), blurRadius: 12, spreadRadius: 2)],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: photoUrl.isNotEmpty
+                  ? Image.network(
+                      photoUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Icon(fallbackIcon, color: Colors.white),
+                    )
+                  : Icon(fallbackIcon, color: Colors.white),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final Set<String> plottedDriverSos = {};
     _drivers.forEach((uid, val) {
       if (val is! Map) return;
       final profile = (val['profile'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -1150,29 +1216,53 @@ class _AdminHomeState extends State<AdminHome> {
       final lat = val['latitude'];
       final lng = val['longitude'];
       if (lat is num && lng is num) {
-        final photo = (profile['profileImageUrl'] ?? '').toString();
+        final photo = (profile['profileImageUrl'] ?? '').toString().trim();
         final dMap = val.cast<String, dynamic>();
-        markers.add(Marker(
-          point: LatLng(lat.toDouble(), lng.toDouble()),
-          width: 50,
-          height: 50,
-          child: GestureDetector(
-            onTap: () {
-              setState(() => _tab = 1);
-              Future.microtask(() => _driverDetailDialog(uid, dMap));
-            },
-            child: Container(
-              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: kGreen, width: 3), color: kSurface),
-              clipBehavior: Clip.antiAlias,
-              child: photo.isNotEmpty ? Image.network(photo, fit: BoxFit.cover) : const Icon(Icons.directions_car, color: Colors.white),
+        final hasSos = activeDriverSos.containsKey(uid);
+        if (hasSos) {
+          plottedDriverSos.add(uid);
+          final firstName = (profile['fullName'] ?? val['name'] ?? 'Driver').toString().split(' ').first;
+          markers.add(Marker(
+            point: LatLng(lat.toDouble(), lng.toDouble()),
+            width: 96,
+            height: 76,
+            child: sosAvatarMarker(
+              photoUrl: photo,
+              badgeLabel: 'SOS • $firstName',
+              fallbackIcon: Icons.directions_car,
+              onTap: () {
+                setState(() => _tab = 1);
+                Future.microtask(() => _driverDetailDialog(uid, dMap));
+              },
             ),
-          ),
-        ));
+          ));
+        } else {
+          markers.add(Marker(
+            point: LatLng(lat.toDouble(), lng.toDouble()),
+            width: 50,
+            height: 50,
+            child: GestureDetector(
+              onTap: () {
+                setState(() => _tab = 1);
+                Future.microtask(() => _driverDetailDialog(uid, dMap));
+              },
+              child: Container(
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: kGreen, width: 3), color: kSurface),
+                clipBehavior: Clip.antiAlias,
+                child: photo.isNotEmpty
+                    ? Image.network(photo, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.directions_car, color: Colors.white))
+                    : const Icon(Icons.directions_car, color: Colors.white),
+              ),
+            ),
+          ));
+        }
       }
     });
 
     _rides.forEach((rideId, rVal) {
       if (rVal is! Map || rVal['status'] != 'IN_PROGRESS') return;
+      final pId = rVal['passengerId']?.toString() ?? '';
+      if (pId.isNotEmpty && activePassengerSosIds.contains(pId)) return;
       final dId = rVal['assignedDriverId']?.toString();
       final dObj = dId != null ? _drivers[dId] : null;
       final lat = (dObj is Map && dObj['latitude'] is num) ? dObj['latitude'] : rVal['pickupLat'];
@@ -1204,8 +1294,76 @@ class _AdminHomeState extends State<AdminHome> {
       }
     });
 
+    LatLng mapCenter = const LatLng(-2.6833, 141.3000);
+    double mapZoom = 14.0;
+    bool centeredOnSos = false;
+
+    for (final sVal in activeSosList) {
+      final role = (sVal['role'] ?? 'user').toString().toLowerCase();
+      final uid = (sVal['userId'] ?? '').toString().trim();
+      final rideId = (sVal['rideId'] ?? '').toString().trim();
+      final rideMap = (rideId.isNotEmpty && _rides[rideId] is Map) ? (_rides[rideId] as Map).cast<String, dynamic>() : null;
+
+      double? sLat = (sVal['lat'] as num?)?.toDouble();
+      double? sLng = (sVal['lng'] as num?)?.toDouble();
+
+      if (role == 'driver' && uid.isNotEmpty && _drivers[uid] is Map) {
+        final dObj = _drivers[uid] as Map;
+        if (dObj['latitude'] is num && dObj['longitude'] is num) {
+          sLat = (dObj['latitude'] as num).toDouble();
+          sLng = (dObj['longitude'] as num).toDouble();
+        }
+      } else if (role == 'passenger' && (sLat == null || sLng == null || (sLat == 0 && sLng == 0)) && rideMap != null) {
+        final dId = rideMap['assignedDriverId']?.toString();
+        final dObj = dId != null ? _drivers[dId] : null;
+        if (dObj is Map && dObj['latitude'] is num && dObj['longitude'] is num) {
+          sLat = (dObj['latitude'] as num).toDouble();
+          sLng = (dObj['longitude'] as num).toDouble();
+        }
+      }
+
+      if (sLat == null || sLng == null || (sLat == 0 && sLng == 0)) continue;
+
+      if (!centeredOnSos) {
+        mapCenter = LatLng(sLat, sLng);
+        mapZoom = 16.0;
+        centeredOnSos = true;
+      }
+
+      if (role == 'driver' && plottedDriverSos.contains(uid)) continue;
+
+      String photo = (sVal['userPhoto'] ?? '').toString().trim();
+      if (photo.isEmpty && role == 'driver' && _drivers[uid] is Map) {
+        final prof = (_drivers[uid] as Map)['profile'];
+        if (prof is Map) photo = (prof['profileImageUrl'] ?? '').toString().trim();
+      }
+      if (photo.isEmpty && role == 'passenger' && rideMap != null) {
+        photo = (rideMap['passengerPhoto'] ?? '').toString().trim();
+      }
+
+      final firstName = (sVal['userName'] ?? (role == 'driver' ? 'Driver' : 'Passenger')).toString().split(' ').first;
+      markers.add(Marker(
+        point: LatLng(sLat, sLng),
+        width: 100,
+        height: 76,
+        child: sosAvatarMarker(
+          photoUrl: photo,
+          badgeLabel: 'SOS • $firstName',
+          fallbackIcon: role == 'driver' ? Icons.directions_car : Icons.person,
+          onTap: () {
+            if (role == 'driver' && _drivers[uid] is Map) {
+              setState(() => _tab = 1);
+              Future.microtask(() => _driverDetailDialog(uid, (_drivers[uid] as Map).cast<String, dynamic>()));
+            } else if (rideMap != null) {
+              _passengerDetailDialog(uid.isNotEmpty ? uid : rideMap['passengerId']?.toString(), rideMap);
+            }
+          },
+        ),
+      ));
+    }
+
     return FlutterMap(
-      options: const MapOptions(initialCenter: LatLng(-2.6833, 141.3000), initialZoom: 14.0),
+      options: MapOptions(initialCenter: mapCenter, initialZoom: mapZoom),
       children: [
         TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.flising.admin'),
         MarkerLayer(markers: markers),
