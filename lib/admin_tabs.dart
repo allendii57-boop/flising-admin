@@ -1261,6 +1261,8 @@ class _AdminHomeState extends State<AdminHome> {
 
     _rides.forEach((rideId, rVal) {
       if (rVal is! Map || rVal['status'] != 'IN_PROGRESS') return;
+      final hasRated = (num.tryParse((rVal['rating'] ?? '').toString()) ?? 0) > 0 || (rVal['ratingComment'] ?? '').toString().trim().isNotEmpty || rVal['passengerRated'] == true || rVal['rated'] == true;
+      if (hasRated) return;
       final pId = rVal['passengerId']?.toString() ?? '';
       if (pId.isNotEmpty && activePassengerSosIds.contains(pId)) return;
       final dId = rVal['assignedDriverId']?.toString();
