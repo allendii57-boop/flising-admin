@@ -1146,7 +1146,7 @@ class _AdminHomeState extends State<AdminHome> {
 
     final Map<String, Map<String, dynamic>> activeDriverSos = {};
     final Set<String> activePassengerSosIds = {};
-    final List> activeSosList = [];
+    final activeSosList = [];
     _sosAlerts.forEach((sKey, sVal) {
       if (sVal is! Map) return;
       if ((sVal['status'] ?? 'ACTIVE').toString().toUpperCase() != 'ACTIVE') return;
